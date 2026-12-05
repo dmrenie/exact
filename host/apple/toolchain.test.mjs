@@ -1054,3 +1054,14 @@ test('swift build writes no debug info for a development archive, and with EXACT
   for (const args of [['--ios'], ['--tvos'], ['--ios', '--sim', 'iPhone 17'], ['--device', '--archive', 'a.ipa', '--unsigned', '--no-install'], ['--device', '--no-install'], ['--bundle', '--no-install']])
     expect(swiftDebugInfo(on, args)).toEqual([]);
 });
+
+test('EXACT_EXTERNAL_SANDBOX=1 passes --disable-sandbox to macOS SwiftPM subcommands without duplicating it', () => {
+  const on = { env: { EXACT_EXTERNAL_SANDBOX: '1' } }, off = { env: {} };
+  for (const sub of ['build', 'test', 'run', 'package']) {
+    expect(appleCommand('swift', [sub, '--package-path', 'host/apple'], on, 'darwin')[1]).toEqual(['swift', sub, '--disable-sandbox', '--package-path', 'host/apple']);
+    expect(appleCommand('swift', [sub, '--disable-sandbox', '--package-path', 'host/apple'], on, 'darwin')[1]).toEqual(['swift', sub, '--disable-sandbox', '--package-path', 'host/apple']);
+    expect(appleCommand('swift', [sub, '--package-path', 'host/apple'], off, 'darwin')[1]).toEqual(['swift', sub, '--package-path', 'host/apple']);
+  }
+  expect(appleCommand('swift', ['--version'], on, 'darwin')[1]).toEqual(['swift', '--version']);
+  expect(appleCommand('swiftc', ['--version'], on, 'darwin')[1]).toEqual(['swiftc', '--version']);
+});

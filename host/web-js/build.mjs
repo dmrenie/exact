@@ -98,6 +98,8 @@ const input = planPath ?? contractPath ?? resolve(appDir, 'app.contract'), planF
 const manifestNotes = [];
 // The selected variant's name and icons (LLP 1030.008 D9); its development store is its own.
 const selected = manifest.variants ? readManifest(appDir, app) : manifest;
+// Under SOURCE_DATE_EPOCH, key development storage by app identity so identical sources relocate cleanly.
+const storageIdentity = process.env.SOURCE_DATE_EPOCH != null ? (opt('--resolved-app-id') ?? selected.app?.id ?? realpathSync(appDir)) : realpathSync(appDir);
 const webManifest = webAppManifest(selected, selected.app?.name ?? selected.name, manifestNotes, appDir);
 for (const note of manifestNotes) console.log(note);
 // Rust data: the app's own module (`rust.module`), or a module generated
@@ -976,7 +978,7 @@ if (production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js')))
 }
 // Development apps share the dev server's origin, so the app directory's digest keys their storage (LLP 1116.004 D8).
 if (!production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js'))) {
-  const code = readFileSync(resolve(gen, f), 'utf8'), scoped = developmentStore(code, realpathSync(appDir), selected.variant?.name);
+  const code = readFileSync(resolve(gen, f), 'utf8'), scoped = developmentStore(code, storageIdentity, selected.variant?.name);
   if (scoped !== code) writeFileSync(resolve(gen, f), scoped);
 }
 // A build that renders nothing (the dev loop's) makes no server bundle. Pages render with the app's native render
@@ -1071,7 +1073,7 @@ async function lazyModules(roots, omit = []) {
     // The adapters' own storage-environment.js names the app's development store, as the page's chunk does (above).
     // A package's file is no host file (`host: false`): the gate holds Exact's own code
     const bytes = code == null ? readFileSync(from) : within(from, gen) ? code
-      : production ? gateAgent(code, name, { host: !relative(root, from).split(sep).includes('node_modules') }) : developmentStore(code, realpathSync(appDir), selected.variant?.name);
+      : production ? gateAgent(code, name, { host: !relative(root, from).split(sep).includes('node_modules') }) : developmentStore(code, storageIdentity, selected.variant?.name);
     const names = [];
     if (code != null) for (const specifier of [...moduleImports(code), ...literalModuleURLs(code)]) {
       const dependency = publicDependency(name, specifier);
@@ -1270,7 +1272,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 
 // The host bootstrap can restore appearance while the app module waits for activation.
 const { choosesScheme } = await import(pathToFileURL(resolve(gen, 'names.js')).href);
-const schemeKey = (releasePrefix ?? developmentStatePrefix(appDigest(realpathSync(appDir)))) + '#scheme';
+const schemeKey = (releasePrefix ?? developmentStatePrefix(appDigest(storageIdentity))) + '#scheme';
 const schemeMeta = schemeHead(choosesScheme ? schemeKey : null, { development: !production });
 // A development build admits agent mode (LLP 1069.007 D2) and says so before the title, which both renderers keep: the capture script, the same
 // text in every build, starts a page that waits for the reader under `?agent` only then, and connects the page module the head names (`exact-native`).
@@ -1292,7 +1294,7 @@ writeFileSync(resolve(out, contentFiles['style.css']), sheet);
 writeFileSync(resolve(gen, 'page-style.json'), JSON.stringify(rules.map(rule => rule.slice(0, 3))));
 writeFileSync(resolve(gen, 'sheet-cut.json'), JSON.stringify([...unused].sort()));
 // The app's part of the render server's CSP (LLP 1048.000 D11), which it reads at start.
-const storeKey = (releasePrefix ?? developmentStatePrefix(appDigest(selected.variant?.name ? realpathSync(appDir) + '#' + selected.variant.name : realpathSync(appDir)))) + '#locale';
+const storeKey = (releasePrefix ?? developmentStatePrefix(appDigest(selected.variant?.name ? storageIdentity + '#' + selected.variant.name : storageIdentity))) + '#locale';
 const languageScript = languages ? await languageHead(gen, languages.names, languages.choosesLocale ? storeKey : null, contentFiles['app.js']) : '';
 const cspFile = webCspFile(manifest);
 if (cspFile) writeFileSync(resolve(gen, 'csp.json'), cspFile);
@@ -1389,7 +1391,14 @@ writeFileSync(resolve(out, 'app.version.json'), JSON.stringify(version) + '\n');
 // A development build's source map for that plan, for the agent driver only
 // (LLP 1012.001.000 D6): never in a production build, never a stale one.
 rmSync(resolve(out, 'app.plan.map.json'), { force: true });
-if (!production && !planPath && existsSync(resolve(gen, 'app.plan.map.json'))) copyBytes(resolve(gen, 'app.plan.map.json'), resolve(out, 'app.plan.map.json'));
+if (!production && !planPath && existsSync(resolve(gen, 'app.plan.map.json'))) {
+  const source = resolve(gen, 'app.plan.map.json'), target = resolve(out, 'app.plan.map.json');
+  if (process.env.SOURCE_DATE_EPOCH != null) {
+    const map = JSON.parse(readFileSync(source, 'utf8'), (key, value) =>
+      key === 'file' && typeof value === 'string' && isAbsolute(value) ? relative(appDir, value).split(sep).join('/') : value);
+    writeFileSync(target, JSON.stringify(map) + '\n');
+  } else copyBytes(source, target);
+}
 // The install pages and their data (LLP 1030.003 D6a), as the wasm build
 // writes them (a release over a bake carries its bake's, above). The build is
 // named by the program's bytes: the plan and the page's module.

@@ -144,7 +144,7 @@ fn relative(
     // `..` led back inside), so it is not recorded.
     let folded = lexical(&target);
     if folded.starts_with(root) {
-        consulted.push(folded);
+        consulted.push(folded.clone());
     }
     consulted.push(
         target
@@ -158,7 +158,18 @@ fn relative(
             format!("{}: {e}", target.display()),
         )
     })?;
-    if !key.starts_with(root) {
+    // A symlink-forest sandbox mirrors each file as a link under `root`; allow
+    // `key` when both the written path and `key` stay inside `root` or the
+    // canonical parent of `root/app.contract`.
+    let real_root = matches!(from, Origin::App)
+        .then(|| root.join("app.contract").canonicalize().ok())
+        .flatten()
+        .and_then(|c| c.parent().map(Path::to_path_buf));
+    let inside = key.starts_with(root)
+        || real_root.is_some_and(|real| {
+            (folded.starts_with(root) || folded.starts_with(&real)) && key.starts_with(&real)
+        });
+    if !inside {
         let what = match from {
             Origin::Package { name, .. } => format!("the package `{name}`"),
             _ => "the app directory".to_owned(),
@@ -495,5 +506,68 @@ mod tests {
             entry(&json!({"default": "./a.contract"}), ""),
             Some("./a.contract".into())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_forest_allows_app_relative_use_and_refuses_escape() {
+        use std::os::unix::fs::symlink;
+        let tmp = std::env::temp_dir().join(format!("exact-resolve-forest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let src = tmp.join("src/app");
+        let outside = tmp.join("src/outside.contract");
+        let sandbox = tmp.join("sandbox/app");
+        std::fs::create_dir_all(src.join("parts")).unwrap();
+        std::fs::create_dir_all(sandbox.join("parts")).unwrap();
+        std::fs::write(src.join("app.contract"), "").unwrap();
+        std::fs::write(src.join("parts/sub.contract"), "").unwrap();
+        std::fs::write(src.join("parts/leaf.contract"), "").unwrap();
+        std::fs::write(&outside, "").unwrap();
+        symlink(src.join("app.contract"), sandbox.join("app.contract")).unwrap();
+        symlink(
+            src.join("parts/sub.contract"),
+            sandbox.join("parts/sub.contract"),
+        )
+        .unwrap();
+        symlink(
+            src.join("parts/leaf.contract"),
+            sandbox.join("parts/leaf.contract"),
+        )
+        .unwrap();
+        symlink(&outside, sandbox.join("escape.contract")).unwrap();
+
+        let app_root = sandbox.canonicalize().unwrap();
+        let mut consulted = Vec::new();
+        let sub = match resolve(
+            "./parts/sub.contract",
+            &app_root,
+            &Origin::App,
+            &app_root,
+            &mut consulted,
+        ) {
+            Ok(r) => r,
+            Err(err) => panic!("symlink forest sibling should resolve: {err:?}"),
+        };
+        if let Err(err) = resolve(
+            "./leaf.contract",
+            sub.key.parent().unwrap(),
+            &Origin::App,
+            &app_root,
+            &mut consulted,
+        ) {
+            panic!("nested import inside symlink forest should resolve: {err:?}");
+        }
+        match resolve(
+            "./escape.contract",
+            &app_root,
+            &Origin::App,
+            &app_root,
+            &mut consulted,
+        ) {
+            Err((id, _)) => assert_eq!(id, "contract-use-path"),
+            Ok(_) => panic!("escaping symlink must be refused"),
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

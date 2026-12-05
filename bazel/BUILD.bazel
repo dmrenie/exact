@@ -1,0 +1,65 @@
+"""Platform config settings for Cargo cfg(...) target dependencies."""
+
+load("@bazel_skylib//lib:selects.bzl", "selects")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["manifests.bzl"])
+
+config_setting(
+    name = "macos",
+    constraint_values = ["@platforms//os:osx"],
+)
+
+config_setting(
+    name = "ios",
+    constraint_values = ["@platforms//os:ios"],
+)
+
+config_setting(
+    name = "linux",
+    constraint_values = ["@platforms//os:linux"],
+)
+
+config_setting(
+    name = "windows",
+    constraint_values = ["@platforms//os:windows"],
+)
+
+config_setting(
+    name = "android",
+    constraint_values = ["@platforms//os:android"],
+)
+
+config_setting(
+    name = "wasm32",
+    constraint_values = ["@platforms//cpu:wasm32"],
+)
+
+selects.config_setting_group(
+    name = "apple",
+    match_any = [
+        ":macos",
+        ":ios",
+    ],
+)
+
+selects.config_setting_group(
+    name = "unix",
+    match_any = [
+        ":macos",
+        ":ios",
+        ":linux",
+        ":android",
+    ],
+)
+
+selects.config_setting_group(
+    name = "desktop_or_android",
+    match_any = [
+        ":macos",
+        ":linux",
+        ":windows",
+        ":android",
+    ],
+)

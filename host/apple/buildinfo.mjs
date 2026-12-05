@@ -6,9 +6,9 @@
 // the bundle's Info.plist, so it is baked into the binary, for a normal build
 // and an `--archive` alike. Every key is optional.
 import { spawnSync } from './toolchain.mjs';
-import { closeSync, existsSync, openSync, readSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, realpathSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { basename, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { recordedSources } from './shader-libraries.mjs';
 
 const git = (dir, args) => {
@@ -74,11 +74,11 @@ export function buildInfo(app, { root, archive = false, production = false, sdk 
   const notes = releaseNotes(app.dir);
   const tools = [xcode(), sdk && `${sdk} ${sdkVersion ?? sdkOf(sdk) ?? '?'}`].filter(Boolean).join(' · ');
   return {
-    ExactBuildTime: now.toISOString(),
+    ExactBuildTime: (env.SOURCE_DATE_EPOCH == null ? now : new Date(Number(env.SOURCE_DATE_EPOCH) * 1000)).toISOString(),
     ExactBuildKind: archive ? 'archive' : production ? 'release' : 'debug',
     ...(purpose === 'local-development' && !archive && !production ? { ExactBuildPurpose: purpose } : {}),
     ExactFrameHealthMode: app.manifest?.frame_health?.mode ?? (production || env.EXACT_UPDATE_TRUST === 'production' ? 'demand' : 'core'),
-    ExactBuildHost: hostname(),
+    ...(env.SOURCE_DATE_EPOCH == null ? { ExactBuildHost: hostname() } : {}),
     ...(tools ? { ExactBuildXcode: tools } : {}),
     ...(exact ? { ExactCommit: exact.sha, ExactCommitDirty: exact.dirty } : {}),
     ...(exact && branch ? { ExactBranch: branch } : {}),
@@ -98,9 +98,29 @@ export function buildInfo(app, { root, archive = false, production = false, sdk 
  * baked, what its bake read or the generated files the host compile read (products marked `input`), which
  * are the driver's evidence and nothing an installed app reads, and with each Cargo product by its name
  * alone. The whole receipt is written beside the artifact. */
-export const shippedReceipt = (text) => {
+export const shippedReceipt = (text, appDir = null) => {
   const whole = JSON.parse(text), evidence = ['linkedPlan', 'linkedInputs', 'watchedDirectories', 'optionalInputs'];
   const build = Object.fromEntries(Object.entries(whole.build ?? {}).filter(([key]) => !evidence.includes(key)));
+  if (typeof whole.sdk === 'string' && whole.sdk) whole.sdk = basename(whole.sdk);
+  if (appDir && build.graph) {
+    const bases = [appDir];
+    try { const rp = realpathSync(appDir); if (rp !== appDir) bases.push(rp); } catch {}
+    const entry = resolve(appDir, 'app.contract');
+    if (existsSync(entry)) try { const real = dirname(realpathSync(entry)); if (!bases.includes(real)) bases.push(real); } catch {}
+    const rel = (file) => {
+      const abs = resolve(appDir, file);
+      const targets = [abs];
+      if (existsSync(abs)) try { const rp = realpathSync(abs); if (rp !== abs) targets.push(rp); } catch {}
+      for (const base of bases) for (const target of targets) {
+        const r = relative(base, target);
+        if (r !== '..' && !r.startsWith('../') && !isAbsolute(r)) return r;
+      }
+      return relative(appDir, abs);
+    };
+    const next = { ...build.graph };
+    for (const key of ['contractSources', 'watchContractSources']) if (Array.isArray(next[key])) next[key] = next[key].map(rel);
+    build.graph = next;
+  }
   return JSON.stringify({ ...whole, build: { ...build, binary: { sha256: build.binary?.sha256 },
     products: (build.products ?? []).filter((product) => !product.input).map((product) => ({ ...product, path: basename(product.path) })) } }, null, 2) + '\n';
 };

@@ -1,11 +1,11 @@
 // The build stamp (`buildinfo.mjs`): `bun test host/apple/buildinfo.test.mjs`;
 // the async lane runs it (`tests/it/development.rs`).
 import { afterAll, test, expect } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildInfo, commitOf, releaseNotes, NOTES_MAX } from './buildinfo.mjs';
+import { buildInfo, commitOf, releaseNotes, shippedReceipt, NOTES_MAX } from './buildinfo.mjs';
 import { nativeManifestMetadata } from '../../scripts/app.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -112,5 +112,40 @@ test('release notes: none or blank is no section, long ones are cut at a charact
   for (const bytes of [Buffer.from([0x68, 0xe9, 0x6c, 0x6c, 0x6f]), Buffer.alloc(NOTES_MAX + 5, 0x80), Buffer.concat([Buffer.alloc(NOTES_MAX, 0x61), Buffer.from([0x80])])]) {
     writeFileSync(resolve(dir, 'release-notes.md'), bytes);
     expect(() => releaseNotes(dir)).toThrow(/not UTF-8/);
+  }
+});
+
+test('SOURCE_DATE_EPOCH pins build time and omits host; shippedReceipt strips SDK and checkout paths across platforms and symlink forests', () => {
+  const timed = buildInfo({ dir: root }, { root, now, env: { SOURCE_DATE_EPOCH: '0' } });
+  expect(timed.ExactBuildTime).toBe('1970-01-01T00:00:00.000Z');
+  expect(timed.ExactBuildHost).toBeUndefined();
+  const dir = scratch('exact-shipped-');
+  const realApp = resolve(dir, 'src/app'), linkApp = resolve(dir, 'sandbox/app');
+  mkdirSync(resolve(realApp, 'parts'), { recursive: true });
+  mkdirSync(linkApp, { recursive: true });
+  writeFileSync(resolve(realApp, 'app.contract'), 'component App\n');
+  writeFileSync(resolve(realApp, 'parts/sub.contract'), 'component Sub\n');
+  writeFileSync(resolve(realApp, 'watch.contract'), 'component Watch\n');
+  symlinkSync(resolve(realApp, 'app.contract'), resolve(linkApp, 'app.contract'));
+  for (const [platform, sdk, wantSdk] of [
+    ['macos', '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.4.sdk', 'MacOSX26.4.sdk'],
+    ['iphoneos', '/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.4.sdk', 'iPhoneOS26.4.sdk'],
+  ]) {
+    const shipped = JSON.parse(shippedReceipt(JSON.stringify({
+      platform,
+      sdk,
+      build: {
+        binary: { sha256: 'abc', inputs: [{ path: '/private/file.rs' }] },
+        graph: {
+          contractSources: [resolve(realApp, 'app.contract'), resolve(realApp, 'parts/sub.contract')],
+          watchContractSources: [resolve(realApp, 'watch.contract')],
+        },
+        products: [{ path: '/tmp/out/libfoo.dylib' }, { path: '/tmp/in/x', input: true }],
+      },
+    }), linkApp));
+    expect(shipped.sdk).toBe(wantSdk);
+    expect(shipped.build.graph.contractSources).toEqual(['app.contract', 'parts/sub.contract']);
+    expect(shipped.build.graph.watchContractSources).toEqual(['watch.contract']);
+    expect(shipped.build.products).toEqual([{ path: 'libfoo.dylib' }]);
   }
 });

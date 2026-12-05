@@ -1107,7 +1107,7 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     const described=resolve(app.target,'apple-swift',`package-${buildHash(canonicalBuild([readFileSync(resolve(packageRoot,'Package.swift'),'utf8'),swiftEnv.EXACT_APP_COMPOSITION,swiftEnv.EXACT_TESTS??null,swiftEnv.EXACT_WIDGET_GALLERY??null,tree(resolve(packageRoot,'Sources')).map((f)=>relative(packageRoot,f))])).slice(0,16)}.json`);
     if(!existsSync(described)) {
       mkdirSync(dirname(described),{recursive:true});
-      writeFileSync(`${described}.${process.pid}.tmp`,buildCommand('swift',['package','--package-path',packageRoot,'describe','--type','json'],app,swiftEnv).stdout);
+      writeFileSync(`${described}.${process.pid}.tmp`,buildCommand('swift',['package',...(env.EXACT_EXTERNAL_SANDBOX === '1' ? ['--disable-sandbox'] : []),'--package-path',packageRoot,'describe','--type','json'],app,swiftEnv).stdout);
       renameSync(`${described}.${process.pid}.tmp`,described);
       const kept=readdirSync(dirname(described)).filter((f)=>/^package-[0-9a-f]{16}\.json$/.test(f)).map((f)=>resolve(dirname(described),f)).sort((a,b)=>statSync(b).mtimeMs-statSync(a).mtimeMs);
       for(const old of kept.slice(6))rmSync(old,{force:true});

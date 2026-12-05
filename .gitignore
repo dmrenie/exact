@@ -74,3 +74,7 @@ apps/expose/local.ts
 /snapback4/
 /apps/harmony/
 /apps/excord/
+
+# Bazel convenience symlinks
+/bazel-*
+/MODULE.bazel.lock

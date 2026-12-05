@@ -390,7 +390,7 @@ export async function repack(args) {
     const build = repackedBuild(baseReceipt.build, baked, app, { compat, graph, assets: { key: assetsKey, keys: assetKeys, stamp: swiftc } });
     mark('entitlements');
     const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: made.destination, target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });
-    writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));
+    writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written, app.dir));
     mark('receipt');
     tool('codesign', ['--force', '--sign', '-', '--timestamp=none', ...(made.device ? ['--entitlements', ent] : []), bundle], { stdio: 'ignore' });
     mark('sign');
